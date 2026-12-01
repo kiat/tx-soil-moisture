@@ -1,0 +1,782 @@
+\documentclass[11pt]{article}
+
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{geometry}
+\usepackage{hyperref}
+\usepackage{multirow}
+\usepackage{subcaption}
+
+\geometry{margin=1in}
+\graphicspath{{figures/}}
+
+\title{Which Exogenous Features Improve 1D-CNN Soil-Moisture\\
+Forecasting? Evidence from the TxSON Network}
+\author{Abijith Chandrasekar Vijayan}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+% ============================================================================
+\begin{abstract}
+% ============================================================================
+This report studies hourly forecasting of soil-moisture content at 20\,cm depth
+(\texttt{SWC\_20}) using a one-dimensional convolutional neural network
+(1D~CNN) and in-situ measurements from the Texas Soil Observation Network
+(TxSON). The guiding question is which \emph{exogenous} inputs---precipitation
+and its lagged and cumulative forms, air temperature, relative humidity, and
+seasonal encodings---most improve a forecast beyond what the soil-moisture
+history alone provides. Using one shared CNN and a held-out station-year
+evaluation across four stations (FD11, FD02, CB06, CB25), five forecast horizons
+(24--168\,hours), and six feature configurations, I ran 150 CNN experiments
+alongside 25 persistence baselines, all scored in physical units with
+training-only normalization and strictly causal (non-leaking) features.
+
+The central finding is that \textbf{no exogenous feature consistently improves
+RMSE over a soil-moisture-only model}: every configuration has a negative mean
+change, and each helps in only 8--10 of 25 station-year$\times$horizon cells.
+Among the exogenous inputs, air temperature and single-step rainfall degrade
+accuracy the least on average, while stacking many features at once is the most
+harmful, especially at short horizons. The one clear, repeatable benefit is
+cumulative rainfall at the driest station (FD02, up to $+13.4\%$). A separate lag
+analysis shows that rainfall correlates with soil-moisture change at a 1--2\,hour
+lag and, at the driest station, couples more tightly to 5\,cm than 20\,cm
+moisture---yet these correlations do not translate into lower forecast error.
+Because every run uses a single random seed and the architectural gains
+($\approx5\%$ from a deeper or wider CNN) rest on one station-year, I present
+these results as evidence that the soil-moisture history dominates at these
+horizons, rather than as a definitive ranking of which external feature is most
+important.
+\end{abstract}
+
+% ============================================================================
+\section{Introduction and Research Question}
+% ============================================================================
+
+Soil moisture is a central variable in hydrology, agriculture, and climate
+science. Reliable short-term forecasts of near-surface soil water content support
+irrigation scheduling, drought monitoring, and land--atmosphere modeling. Because
+soil moisture evolves smoothly over time---driven by rainfall, evaporation, plant
+uptake, and drainage---it is natural to treat its prediction as a
+\emph{time-series forecasting} problem: given a recent history of hourly
+observations, predict the soil moisture some hours into the future.
+
+Deep learning is attractive for this task because it can learn nonlinear temporal
+patterns directly from data \cite{liu2022multiscale}. Among deep models,
+1D~convolutional neural networks (1D~CNNs) are well suited to time series
+\cite{borovykh2017conditional,bai2018empirical}: the same small set of learned
+filters slides across the whole input window, so a local event such as a
+rain-driven moisture rise is recognized no matter where in the window it occurs.
+Convolutional learning of this kind traces back to gradient-based pattern
+recognition \cite{lecun1998gradient}, and temporal convolutional networks have
+been shown to match or beat recurrent models on many sequence benchmarks
+\cite{bai2018empirical}.
+
+For a time-series target, the single strongest predictor is almost always the
+target's own recent history. A model that is given past soil moisture will
+already forecast well simply by exploiting that persistence. The scientifically
+interesting question is therefore not whether a CNN can forecast soil moisture,
+but what \emph{additional} information helps once the history is already present.
+That motivates the question this report is built around:
+
+\begin{quote}
+\textbf{Research question.} \emph{Which external (exogenous) features---such as
+precipitation, lagged and cumulative rainfall, air temperature, humidity, and
+seasonal information---most improve 1D-CNN forecasts of 20\,cm soil moisture,
+relative to using the historical soil moisture alone?}
+\end{quote}
+
+Historical soil moisture is the baseline input in every model; the study focuses
+on the \emph{value added} by each exogenous feature. To answer the question I
+progress through four stages: (1)~a precipitation lag analysis that establishes
+the physical rainfall$\rightarrow$moisture timescale; (2)~a controlled
+multi-station comparison that ranks exogenous feature groups by their effect on
+test RMSE; (3)~a small CNN architecture and hyperparameter sweep; and (4)~an
+analysis of training and validation loss to check for overfitting. My
+contribution is deliberately narrow and empirical: a controlled,
+leakage-audited comparison of exogenous feature groups for CNN soil-moisture
+forecasting on a single, well-characterized in-situ network.
+
+% ============================================================================
+\section{Dataset and Preprocessing}
+% ============================================================================
+
+\subsection{Data source and stations}
+
+I use the TxSON33 modeling-complete dataset: hourly measurements at 33 TxSON
+stations, totaling 2{,}720{,}775 records. Each record carries soil water content
+at 5, 10, 20, and 50\,cm (\texttt{SWC\_5/10/20/50}), soil temperature at the same
+depths (\texttt{T\_5/\dots/T\_50}), air temperature (\texttt{Tair}), relative
+humidity (\texttt{RH}), solar radiation (\texttt{Srad}), wind speed and
+direction, and precipitation (\texttt{Ppt}). Companion \texttt{*\_Origin} columns
+record whether each value is \texttt{observed}, \texttt{pipeline\_imputed}, or
+\texttt{modeling\_completion} (synthetically filled). For the multi-station study
+I use four stations that share ten complete calendar years (2015--2024):
+\textbf{FD11, FD02, CB06, CB25}. Note that genuine soil temperature
+(\texttt{T\_20}) exists and is kept distinct from air temperature
+(\texttt{Tair}); the two are never conflated.
+
+\subsection{Target and why 20\,cm}
+
+The prediction target throughout is \texttt{SWC\_20}, the volumetric soil water
+content at 20\,cm depth (units of $\text{m}^3/\text{m}^3$), which ranges over
+$[0.064, 0.510]$ across the four stations. The 20\,cm depth is a useful
+compromise: it is deep enough to be agronomically meaningful for root-zone water
+availability, yet shallow enough to respond to rainfall on a timescale of hours,
+which makes the exogenous-feature question nontrivial. Years 2014 and 2025 are
+partial and are excluded. Validation is fixed at 2019 (never used as a test
+year). Five held-out \emph{(station, year)} test cases span a wide range of annual
+rainfall, from very dry to wet (Table~\ref{tab:testsy}), so that conclusions are
+not tied to a single climate regime.
+
+\begin{table}[h]
+\centering
+\caption{The five held-out station-years and their annual precipitation.}
+\label{tab:testsy}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Station-year} & \textbf{Annual Ppt (mm)} & \textbf{Note} \\
+\midrule
+FD11--2023 & 203 & driest \\
+CB06--2023 & 576 & \\
+FD02--2020 & 614 & \\
+FD11--2020 & 635 & \\
+CB25--2020 & 637 & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Causal feature engineering}
+
+Every engineered feature uses only past or current observations, so a feature at
+hour $t$ never depends on data after $t$. This is essential: a model that
+accidentally sees the future during training reports artificially low error and
+fails in deployment. The engineered inputs are:
+\begin{itemize}
+    \item \textbf{\texttt{Ppt\_log}} $= \log(1+\texttt{Ppt})$ at the current
+    hour, which compresses the long right tail of rainfall so that a few extreme
+    storms do not dominate the scale.
+    \item \textbf{\texttt{Ppt\_6h/24h/72h}}: trailing (backward-looking) rolling
+    sums of rainfall, i.e.\ how much rain fell in the last 6, 24, or 72 hours.
+    \item \textbf{\texttt{Ppt\_log\_lag}$L$}: precipitation shifted so the model
+    sees rain from $L\in\{1,2,3,6,12,24\}$ hours in the \emph{past} only.
+    \item \textbf{\texttt{Tair}, \texttt{RH}, \texttt{T\_20}, wind}:
+    forward-filled across short gaps, and \textbf{never backward-filled}.
+    \item \textbf{\texttt{sin\_doy}, \texttt{cos\_doy}}: deterministic
+    day-of-year encodings that let the model represent season as a smooth cycle.
+\end{itemize}
+Crucially, backward fill (\texttt{bfill}) is never applied, because it would copy
+a \emph{future} observation into a past gap and leak information. A feature audit
+(Table~\ref{tab:audit}) confirms that all input columns have 0\% missing values
+after engineering and physically plausible ranges.
+
+\begin{table}[h]
+\centering
+\caption{Feature audit (pooled over the four stations). All features have
+0\% missing values after causal engineering.}
+\label{tab:audit}
+\small
+\begin{tabular}{lrrrr}
+\toprule
+\textbf{Feature} & \textbf{Min} & \textbf{Max} & \textbf{Mean} & \textbf{Std} \\
+\midrule
+\texttt{SWC\_20}       & 0.064   & 0.510   & 0.244  & 0.094 \\
+\texttt{Ppt} (mm)      & 0.0     & 53.34   & 0.069  & 0.804 \\
+\texttt{Ppt\_log}      & 0.0     & 3.995   & 0.026  & 0.188 \\
+\texttt{Ppt\_24h} (mm) & 0.0     & 149.86  & 1.643  & 6.504 \\
+\texttt{Tair} ($^\circ$C) & $-17.3$ & 43.58 & 19.64 & 9.09 \\
+\texttt{RH} (\%)       & 6.95    & 100.0   & 68.05  & 22.80 \\
+\texttt{sin\_doy}      & $-1.0$  & 1.0     & 0.00   & 0.707 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Windowing and normalization}
+
+Each input example is a 24-hour block of features, and the target is
+\texttt{SWC\_20} a horizon $H$ hours after the block's last hour. Windows are
+built independently within each \emph{(station, year)}, so no single window ever
+spans a year boundary or mixes two stations. Features are scaled to approximately
+$[0,1]$ with a \texttt{MinMaxScaler} that is \textbf{fit on the pooled training
+data only} and then applied unchanged to validation and test data; this means
+validation and test values may legitimately fall slightly outside $[0,1]$, which
+is expected and correct. All error metrics are computed in the original
+\texttt{SWC\_20} units after inverting the scaling, so the numbers are physically
+interpretable.
+
+% ============================================================================
+\section{Background: CNNs and Relevant Mathematics}
+% ============================================================================
+
+This section explains the concepts and formulas the experiments rely on. The aim
+is to make each design choice understandable rather than to introduce notation
+for its own sake.
+
+\subsection{Forecasting as supervised learning}
+
+The forecasting task is turned into supervised learning by the windowing scheme
+above. Each training example is a pair $(X, y)$: the input $X$ is the recent
+24-hour history of the chosen features, and the label $y$ is the true
+\texttt{SWC\_20} value $H$ hours later. The model $f$ with parameters $\theta$
+produces a prediction $\hat y = f_\theta(X)$, and learning adjusts $\theta$ so
+that $\hat y$ is close to $y$ across many examples.
+
+\subsection{Why a 1D convolution suits time series}
+
+An input example is a matrix $X\in\mathbb{R}^{W\times F}$, where $W=24$ is the
+number of time steps (hours) and $F$ is the number of features; it is transposed
+to shape $(F, W)$ so that a \texttt{Conv1d} layer convolves along the time axis.
+A convolutional layer owns a set of small \emph{filters} (also called kernels). A
+filter of size $K$ is a short template of learned weights that slides across the
+24-hour window one hour at a time. At each position it multiplies the weights by
+the local slice of input and sums the result; with $C_{\text{out}}$ output
+channels (one per filter), the value at channel $c$ and time $t$ is
+\begin{equation}
+z_{c,t} = \sum_{f=1}^{F}\sum_{k=1}^{K} w_{c,f,k}\,
+x_{f,\,t+k-\lceil K/2\rceil} + b_c,
+\qquad a_{c,t} = \max(0,\, z_{c,t}),
+\label{eq:conv}
+\end{equation}
+where $w_{c,f,k}$ are the filter weights, $b_c$ is a bias, and zero-padding of
+$\lfloor K/2\rfloor$ keeps the output length equal to $W$. The function
+$\max(0,\cdot)$ is the ReLU nonlinearity, which lets the network represent
+nonlinear relationships. The key property is \emph{weight sharing}: the same
+filter is applied at every hour, so the layer learns a pattern (for example, ``a
+sharp rise following rain'') once and detects it anywhere in the window, using far
+fewer parameters than a fully connected layer would. The practical meaning of the
+main knobs is:
+\begin{itemize}
+    \item \textbf{Kernel size $K$} sets how many consecutive hours a single filter
+    looks at---its \emph{receptive field}. Larger $K$ captures longer local
+    patterns.
+    \item \textbf{Number of filters (channels)} sets how many distinct patterns a
+    layer can detect.
+    \item \textbf{Number of convolutional layers (depth)} lets later layers
+    combine simple patterns into more complex ones and further widens the
+    effective receptive field.
+\end{itemize}
+
+\subsection{From features to a single prediction}
+
+After the convolutional layers, the network applies \emph{adaptive average
+pooling} over time, which collapses each channel's 24 values into one average,
+$p_c = \tfrac{1}{W}\sum_t a_{c,t}$. This yields a fixed-length summary vector
+regardless of window length and discards the exact timing, keeping ``how much of
+each pattern was present.'' That pooled vector is passed through a small
+fully connected network (a multilayer perceptron, or MLP) that ends in a single
+number: the predicted \texttt{SWC\_20}.
+
+\subsection{Training: loss, backpropagation, and the optimizer}
+
+Training searches for parameters $\theta$ that make predictions accurate. Accuracy
+is quantified by a \emph{loss function}; I use mean squared error (MSE) over a
+batch of $n$ examples,
+\begin{equation}
+\mathcal{L}(\theta) = \frac{1}{n}\sum_{i=1}^{n}\bigl(\hat y_i - y_i\bigr)^2 .
+\label{eq:mse}
+\end{equation}
+\textbf{Backpropagation} computes the gradient of this loss with respect to every
+weight---that is, how a small change in each weight would change the loss---by
+applying the chain rule backward through the network. An \emph{optimizer} then
+nudges each weight in the direction that lowers the loss. I use \textbf{Adam}
+\cite{kingma2015adam}, an adaptive form of gradient descent that keeps running
+averages of recent gradients and their squares to give each weight its own
+effective step size, which makes training faster and more stable than plain
+gradient descent. Three training terms recur throughout:
+\begin{itemize}
+    \item \textbf{Learning rate} ($10^{-3}$ here) scales the size of each weight
+    update: too large and training is unstable, too small and it is needlessly
+    slow.
+    \item \textbf{Epoch}: one full pass through the training data. Weights are
+    updated many times per epoch, once per \emph{batch} (512 examples here).
+    \item \textbf{Batch}: the group of examples whose average gradient drives a
+    single weight update.
+\end{itemize}
+
+\subsection{Generalization: train/validation/test, early stopping, dropout}
+
+The data are split into three disjoint roles. The \textbf{training} set fits the
+weights; the \textbf{validation} set is used only to decide \emph{when to stop}
+and \emph{which settings to use}; and the \textbf{test} set is touched exactly
+once, to report the final error. Keeping these separate is what makes the
+reported error an honest estimate of performance on unseen data---if the model
+tuned itself on the test set, its error would be optimistic.
+
+\textbf{Early stopping} exploits the validation set to limit overfitting (the
+tendency of a model to memorize training noise). After each epoch the validation
+loss is measured; if it fails to improve for a fixed number of epochs (the
+\emph{patience}, 8 here), training halts and the weights from the best validation
+epoch are restored. \textbf{Dropout} is a second anti-overfitting tool that
+randomly zeroes a fraction of activations during training so the network cannot
+rely on any single unit; as shown later, it is unhelpful here because the model is
+already very small.
+
+\subsection{Evaluation metrics and baseline}
+
+Forecast error is reported with two standard metrics, both in physical
+\texttt{SWC\_20} units. Root mean squared error,
+\begin{equation}
+\text{RMSE} = \sqrt{\frac{1}{n}\sum_{i=1}^{n}\bigl(\hat y_i - y_i\bigr)^2},
+\label{eq:rmse}
+\end{equation}
+is the primary metric; by squaring errors before averaging it penalizes large
+misses more heavily, and its square root puts it back in the units of soil
+moisture. Mean absolute error,
+\begin{equation}
+\text{MAE} = \frac{1}{n}\sum_{i=1}^{n}\bigl|\hat y_i - y_i\bigr|,
+\label{eq:mae}
+\end{equation}
+is the average absolute miss and is less sensitive to a few large errors. For
+both, smaller is better and $0$ is perfect.
+
+The \textbf{persistence baseline} is the natural ``do-nothing'' forecast: it
+predicts that soil moisture $H$ hours ahead equals the last observed value in the
+window, $\hat y = \texttt{SWC\_20}(t)$. Because soil moisture changes slowly, this
+is a genuinely strong baseline; a learned model is only worth its complexity if it
+beats persistence. To summarize how much a feature group helps, I compute the
+percentage RMSE change relative to the soil-moisture-only model in the
+\emph{same} evaluation cell,
+\begin{equation}
+\Delta\% = 100\cdot\frac{\text{RMSE}_{\text{SWC-only}} - \text{RMSE}_{\text{config}}}
+{\text{RMSE}_{\text{SWC-only}}},
+\label{eq:delta}
+\end{equation}
+so that a positive $\Delta\%$ means the extra feature lowered error (helped).
+
+Finally, the lag analysis uses the \textbf{Pearson correlation coefficient} to
+measure how strongly two variables move together linearly:
+\begin{equation}
+r = \frac{\sum_{i}(x_i-\bar x)(y_i-\bar y)}
+{\sqrt{\sum_i (x_i-\bar x)^2}\,\sqrt{\sum_i (y_i-\bar y)^2}} ,
+\label{eq:pearson}
+\end{equation}
+where $\bar x, \bar y$ are the sample means. The value $r$ lies in $[-1,1]$: $r$
+near $+1$ means the two rise together, near $-1$ means one rises as the other
+falls, and near $0$ means no linear relationship. Here $x$ is rainfall at a given
+hour and $y$ is the subsequent change in soil moisture, so $r$ measures how
+reliably rain is followed by a moisture response.
+
+% ============================================================================
+\section{Methodology}
+% ============================================================================
+
+This section states the specific choices used in the experiments; the general
+reasoning behind each is in the Background section above.
+
+\subsection{The CNN used in the comparisons}
+
+The main model, \textbf{LargerCNN}, stacks two convolutional layers that take the
+$F$ input features to 16 and then 32 channels ($F\!\to\!16\!\to\!32$), each
+followed by ReLU; applies adaptive average pooling over time; and maps the pooled
+32-vector through a small MLP ($32\!\to\!16\!\to\!1$) to the scalar prediction. It
+has roughly 2{,}000 parameters, which is deliberately small for a strongly
+autoregressive target. A one-layer \textbf{SmallCNN} and a \textbf{ConfigurableCNN}
+(with tunable kernel size, depth, width, and dropout) are used for architecture
+comparisons and the hyperparameter sweep. All models are trained to minimize MSE
+(Eq.~\ref{eq:mse}) with Adam (learning rate $10^{-3}$, batch size 512) for up to
+50 epochs, with early stopping (patience 8) on validation loss and best-epoch
+weight restoration. Every run is seeded (Python, NumPy, and PyTorch, seed 42) for
+reproducibility.
+
+\subsection{Held-out station-year evaluation}
+
+For each test \emph{(station, year)}: that case is held out entirely; validation
+is 2019 of the \emph{other} stations; and training is everything else, including
+other years of the test station. The scaler is fit on the training data only, and
+the test case is used exactly once, for the final metric. As a result, model
+selection---early stopping and any feature or architecture choice---never sees the
+test data. Because the evaluation windows within a cell are identical across
+feature configurations, any RMSE difference between configurations is
+attributable to the features alone.
+
+\subsection{Feature configurations}
+
+Six configurations are compared, each adding one exogenous group on top of the
+\texttt{SWC\_20} history:
+\begin{quote}
+\textbf{A} SWC\_20 only (baseline) ~\textbar~
+\textbf{B} $+$\,\texttt{Ppt\_log} (current-hour rain) ~\textbar~
+\textbf{C} $+$\,lagged rain (\texttt{Ppt\_log\_lag1/3/6}) ~\textbar~
+\textbf{D} $+$\,cumulative rain (\texttt{Ppt\_6h/24h/72h}) ~\textbar~
+\textbf{E} $+$\,\texttt{Tair} (air temperature) ~\textbar~
+\textbf{F} combined met (\texttt{Ppt\_log}, \texttt{Tair}, \texttt{RH},
+\texttt{sin/cos\_doy}).
+\end{quote}
+Configuration~A is the reference against which the others are measured through
+$\Delta\%$ (Eq.~\ref{eq:delta}).
+
+% ============================================================================
+\section{Experiments}
+% ============================================================================
+
+This section states what each experiment was and why it was run; the numerical
+outcomes are in Section~\ref{sec:results}. All experiments below were
+\emph{completed}; ideas that were not run are collected in Future Work.
+
+\begin{enumerate}
+    \item \textbf{Precipitation lag analysis.} \emph{Why:} before asking whether
+    rainfall helps a forecast, establish the physical timescale on which rain
+    affects 20\,cm moisture. \emph{What:} compute the Pearson correlation
+    (Eq.~\ref{eq:pearson}) between hourly rainfall and the subsequent change in
+    \texttt{SWC\_20} at lags from 0 to 72 hours, per station. \emph{Measured by:}
+    the correlation value and the lag at which it peaks.
+
+    \item \textbf{CNN baseline vs persistence.} \emph{Why:} check that the learned
+    model is worth its complexity at all. \emph{What:} train the SWC-only CNN
+    (config~A) and compare its RMSE to the persistence baseline on every held-out
+    station-year.
+
+    \item \textbf{Exogenous feature comparison.} \emph{Why:} this is the core of
+    the research question. \emph{What:} compare configurations A--F on identical
+    evaluation windows, so RMSE differences isolate the feature's effect. This
+    experiment is also where the lagged-rain (C) and cumulative-rain (D) features
+    are tested directly.
+
+    \item \textbf{Forecast horizon sweep.} \emph{Why:} a feature may matter more
+    for longer forecasts, where the recent value is a weaker guide. \emph{What:}
+    repeat every configuration at horizons of 24, 48, 72, 96, and 168 hours.
+
+    \item \textbf{CNN architecture and hyperparameter sweep.} \emph{Why:}
+    determine whether the small baseline CNN is under-powered. \emph{What:} vary
+    one setting at a time---number of layers, kernel size, number of filters,
+    dropout, and learning rate---at $H=72$ on the FD11--2023 case, and compare
+    test RMSE.
+
+    \item \textbf{Feature-importance aggregation.} \emph{Why:} summarize the
+    feature comparison into a readable ranking while being honest about what a
+    ranking can mean. \emph{What:} aggregate $\Delta\%$ across the 25
+    station-year$\times$horizon cells, and also break it down by horizon and by
+    station.
+
+    \item \textbf{Training and validation loss analysis.} \emph{Why:} confirm
+    that training is healthy and that early stopping is doing useful work.
+    \emph{What:} record per-epoch training and validation loss for every run and
+    measure how much validation loss rises from its best epoch to the final epoch
+    (a direct overfitting measure).
+
+    \item \textbf{Soil-depth comparison.} \emph{Why:} rain wets shallow soil
+    first, so a feature's usefulness might depend on depth. \emph{What:} repeat
+    the lag-correlation analysis for 5\,cm moisture and compare it to 20\,cm at
+    each station.
+\end{enumerate}
+
+Two earlier, exploratory lines of work---a single-station study on FD11 and a
+12-class ``bin'' classification formulation of \texttt{SWC\_20}---were carried out
+in the original notebook. They are directionally consistent with the findings
+here but are \emph{not} re-run or re-verified in this project, so their detailed
+metrics are not restated; they are mentioned only as context.
+
+% ============================================================================
+\section{Results}
+\label{sec:results}
+% ============================================================================
+
+\subsection{Precipitation lag analysis}
+
+Correlating rainfall at time $t$ with the cumulative change in soil moisture out
+to $t+\text{lag}$ (Figure~\ref{fig:lag}) shows a fast response: the cumulative
+correlation peaks at a \textbf{1--2\,hour lag} and decays within a day. At FD11
+the lag-1 correlation is $0.50$; at CB25 it is $0.41$ and at CB06 $0.37$; FD02
+peaks later, at lag~2 ($0.35$), and has the longest tail (still $\approx 0.17$ at
+24\,h). The instantaneous (one-hour-change) correlation spikes at lag~0--1 and
+collapses immediately after, confirming that rain drives an almost-immediate
+moisture rise followed by slow drainage. The practical lesson is that any rainfall
+feature intended to help the forecast must carry information on a timescale of
+roughly one to two hours to a day.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.72\textwidth]{fig_p1_lag_correlation.pdf}
+\caption{Cumulative correlation between rainfall and 20\,cm soil-moisture change
+versus lag, by station. The rainfall$\rightarrow$moisture response peaks at
+1--2\,h and decays within a day.}
+\label{fig:lag}
+\end{figure}
+
+\textbf{Depth.} Because rainfall wets shallow soil first, I repeated the analysis
+at 5\,cm (Figure~\ref{fig:depth}). The depth effect is station-dependent. At the
+driest station (FD02) rainfall couples far more tightly to 5\,cm ($r=0.56$) than
+to 20\,cm ($r=0.33$), matching the expectation that near-surface moisture responds
+more directly to rain. At FD11, however, the ordering reverses
+($20\,\text{cm}=0.49 > 5\,\text{cm}=0.43$), and at CB06 and CB25 the two depths are
+comparable. So the intuition ``rain affects shallow soil more'' holds clearly only
+at the driest site.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.85\textwidth]{fig_p4_lag_depth.pdf}
+\caption{Rainfall correlation with soil moisture at 5\,cm vs 20\,cm. The 5\,cm
+advantage is pronounced at FD02 but absent or reversed elsewhere.}
+\label{fig:depth}
+\end{figure}
+
+\subsection{Baseline and forecast error vs horizon}
+
+Table~\ref{tab:horizon} and Figure~\ref{fig:horizon} show that RMSE grows steadily
+with horizon and that the SWC-only CNN barely beats persistence. Averaged over the
+five station-years, the CNN's improvement over persistence shrinks from $+1.3\%$
+at 24\,h to $-0.5\%$ at 168\,h---that is, at one week ahead the learned model is,
+on average, no better than simply repeating the last observation. Soil moisture
+varies slowly enough that the most recent value is already a strong predictor, so
+there is little room for a learned model to improve the RMSE. This is the first
+sign that the forecasting problem is dominated by the soil-moisture history.
+
+\begin{table}[h]
+\centering
+\caption{Mean test RMSE (5 held-out station-years), SWC-only CNN vs persistence.
+The improvement row is the mean of the five per-station-year percentage gains; it
+differs slightly from the ratio of the rounded mean RMSEs above because stations
+differ in RMSE scale.}
+\label{tab:horizon}
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Model} & \textbf{H=24} & \textbf{H=48} & \textbf{H=72} & \textbf{H=96} & \textbf{H=168} \\
+\midrule
+Persistence    & 0.0139 & 0.0192 & 0.0230 & 0.0265 & 0.0349 \\
+SWC-only CNN   & 0.0137 & 0.0190 & 0.0229 & 0.0263 & 0.0349 \\
+\midrule
+CNN impr.\ (\%) & $+1.3$ & $+0.8$ & $+0.3$ & $+0.3$ & $-0.5$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.7\textwidth]{fig_rmse_vs_horizon.pdf}
+\caption{Mean RMSE versus forecast horizon; the SWC-only CNN tracks persistence
+closely at all horizons.}
+\label{fig:horizon}
+\end{figure}
+
+\subsection{Exogenous feature importance (main result)}
+
+Table~\ref{tab:rank} ranks the five exogenous configurations by their mean
+$\Delta\%$ over all 25 cells. \textbf{Every configuration has a negative mean},
+and each helps in only 8--10 of the 25 cells. Adding air temperature (E) or
+single-step rainfall (B) is the least harmful on average ($-1.4\%$ and $-1.5\%$),
+while stacking many features (F, combined met) is the most harmful ($-3.9\%$),
+driven by large losses at short horizons.
+
+\begin{table}[h]
+\centering
+\caption{Exogenous feature comparison: mean \% RMSE change vs SWC-only over
+25 station-year$\times$horizon cells (higher is better). Because every mean is
+negative, this is a \emph{least-harm} ordering, not an importance ranking (see
+text). ``$n$ better'' counts cells with improvement.}
+\label{tab:rank}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Configuration} & \textbf{Mean $\Delta\%$} & \textbf{$n$ better / 25}
+& \textbf{Best cell} & \textbf{Worst cell} \\
+\midrule
+E: $+$ air temperature   & $-1.42$ & 8  & $+1.8$  & $-6.2$  \\
+B: $+$ existing rain     & $-1.53$ & 8  & $+4.2$  & $-17.4$ \\
+D: $+$ cumulative rain   & $-1.70$ & 8  & $+13.4$ & $-19.8$ \\
+C: $+$ lagged rain       & $-2.91$ & 10 & $+3.0$  & $-24.1$ \\
+F: combined met          & $-3.86$ & 9  & $+3.6$  & $-39.8$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The effect depends strongly on horizon and station
+(Figure~\ref{fig:featheat}). At short horizons (24--48\,h) every exogenous feature
+\emph{hurts} (combined met by $-11.7\%$ at 24\,h); only at 168\,h do rainfall
+features turn marginally positive (cumulative rain $+1.7\%$, combined met
+$+1.6\%$). By station, CB06 is harmed by every feature ($-3\%$ to $-13\%$), whereas
+FD02---the driest, most rain-responsive station---benefits from cumulative
+rainfall ($+6.2\%$ on average, up to $+13.4\%$ at 48\,h, its single best result).
+This is the one place an exogenous feature delivers a clear, repeatable gain, and
+it lines up with FD02's strong shallow-depth rain coupling
+(Figure~\ref{fig:depth}).
+
+\textbf{What ``importance'' can and cannot mean here.} It is worth separating
+three distinct questions. (i)~\emph{Which feature degrades RMSE least?}
+Table~\ref{tab:rank} answers this---air temperature, then simple rainfall---but
+because every mean is negative, it is an ordering of \emph{least harm}, not
+evidence that any feature is beneficial. (ii)~\emph{Which feature helps at
+particular stations?} Cumulative rainfall at FD02 is the only clearly positive,
+repeatable case. (iii)~\emph{Which feature is genuinely important?} The present
+design cannot answer this on its own. Adding one group at a time on top of a bare
+\texttt{SWC\_20} baseline confounds a feature's information content with the extra
+estimation variance that any new input channel adds to a $\sim$2k-parameter model
+on a strongly autoregressive target. I therefore \textbf{do not claim a definitive
+exogenous-feature importance ranking}: because no configuration beats SWC-only on
+average, the honest statement is that none of these exogenous features is
+established as important for this CNN. Isolating a feature's \emph{marginal}
+contribution would require a leave-one-group-out ablation from the full feature
+set---removing one group at a time so the receptive field and channel count stay
+comparable---together with repeating runs over several seeds to attach
+significance to any differences (the between-cell standard deviations, 2--9\%,
+already exceed the mean effects). The per-feature means here are therefore
+descriptive, not a validated ranking.
+
+\begin{figure}[h]
+\centering
+\begin{subfigure}{0.56\textwidth}
+\includegraphics[width=\textwidth]{fig_feature_importance_heatmap.pdf}
+\caption{By horizon}
+\end{subfigure}
+\begin{subfigure}{0.43\textwidth}
+\includegraphics[width=\textwidth]{fig_feature_by_station.pdf}
+\caption{By station}
+\end{subfigure}
+\caption{Mean \% RMSE change vs SWC-only. Blue = improvement, red = degradation.
+Exogenous features hurt at short horizons and are neutral-to-slightly-positive
+only at 168\,h; FD02 is the exception for cumulative rainfall.}
+\label{fig:featheat}
+\end{figure}
+
+\subsection{CNN hyperparameter sweep}
+
+A one-variable-at-a-time sweep at 72\,h on FD11--2023 (Table~\ref{tab:hp}) finds
+the largest gains from a \emph{larger receptive field}: three convolutional layers
+(RMSE 0.0265) or kernel size 7 (0.0266) improve on the two-layer, $K=3$ baseline
+(0.0279) by about 5\%. Wider filters alone help less, dropout actually hurts (the
+model is already tiny, so randomly dropping units only removes useful capacity),
+and the learning rate $10^{-3}$ is best. These gains were measured on a single
+station-year and should not be assumed to generalize.
+
+\begin{table}[h]
+\centering
+\caption{Hyperparameter sweep at H=72 on FD11--2023 (one variable changed at a
+time). Lower RMSE is better.}
+\label{tab:hp}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Variant} & \textbf{Params} & \textbf{RMSE} & \textbf{Best epoch} \\
+\midrule
+layers = 3            & 7{,}905 & 0.0265 & 32 \\
+kernel = 7            & 3{,}777 & 0.0266 & 17 \\
+kernel = 5            & 2{,}721 & 0.0268 & 16 \\
+filters = 32          & 6{,}401 & 0.0275 & 6  \\
+baseline (k3, 2L, 16) & 1{,}665 & 0.0279 & 13 \\
+dropout = 0.1         & 1{,}665 & 0.0288 & 2  \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Training diagnostics}
+
+Per-epoch training and validation curves (Figure~\ref{fig:loss}) show healthy
+training: validation loss reaches its minimum at a mean of epoch~12 out of about
+20, and early stopping restores those weights. Overfitting---measured as the rise
+in validation loss from the best epoch to the final epoch---is mild overall (mean
+$+5.4\%$) but is largest at the longest horizon, rising from about $4.7\%$ at
+24\,h to $+9.3\%$ at 168\,h, where the mapping is hardest and the model is most
+tempted to fit training-set noise. This confirms that validation-based early
+stopping is doing useful work, especially at long horizons.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.85\textwidth]{fig_loss_curves.pdf}
+\caption{Training vs validation MSE for representative runs; the dotted line marks
+the best-validation epoch restored by early stopping.}
+\label{fig:loss}
+\end{figure}
+
+% ============================================================================
+\section{Discussion}
+% ============================================================================
+
+\textbf{Historical soil moisture dominates.} The clearest message is that, for
+RMSE at these horizons, the target's own recent history carries nearly all of the
+predictable signal. The SWC-only CNN only marginally beats persistence, and adding
+exogenous features more often hurts than helps. This is physically sensible:
+20\,cm moisture changes slowly, so the last observation is an excellent short-term
+predictor and leaves little for external drivers to add.
+
+\textbf{When features help, and why.} The exceptions are informative. Exogenous
+features are least harmful (and occasionally helpful) at the \emph{longest}
+horizon, where the persistence signal has decayed and slower drivers such as
+rainfall accumulation and temperature-driven drying matter more. The strongest
+single benefit---cumulative rainfall at FD02---occurs at the driest, most
+rain-responsive station, which links the forecasting result back to the lag
+analysis: where rain explains more of the moisture dynamics, encoding it as a
+trailing accumulation helps. This also suggests that useful feature selection may
+need to be \emph{station-specific} rather than one-size-fits-all.
+
+\textbf{Correlation is not predictive gain.} Lagged rainfall correlates with
+soil-moisture change (Figure~\ref{fig:lag}), yet configuration~C (lagged rain) is
+among the \emph{worst} performers. A feature can track the target's dynamics and
+still fail to reduce forecast error once the target's own history is already in
+the model, because the information is largely redundant and the extra input
+dimensions add variance. This is a direct caution against reading the lag
+correlations as proof that lagged-rain features will improve the CNN.
+
+\textbf{More features, more harm.} Combined met (F) is the worst configuration,
+especially at short horizons. With a very small model and a strong autoregressive
+signal, each additional input channel mostly adds noise and optimization
+difficulty rather than usable signal.
+
+% ============================================================================
+\section{Limitations and Future Work}
+% ============================================================================
+
+\textbf{Limitations.}
+\begin{itemize}
+    \item \textbf{Single seed.} All 150 runs use seed 42. Differences of a few
+    percent between configurations are within plausible seed-to-seed variance and
+    should not be read as a confident ranking; multi-seed repetition is needed to
+    separate signal from noise.
+    \item \textbf{Architecture gains are local.} The $\approx5\%$ improvement from
+    a deeper or wider CNN was measured on one station-year (FD11--2023) at one
+    horizon; it does not establish a general architectural improvement.
+    \item \textbf{No leave-one-group-out ablation.} The feature evidence here is
+    forward-selection (each group added to SWC-only). A complementary
+    leave-one-out ablation from a combined model would strengthen any ranking.
+    \item \textbf{Coverage.} Four of 33 stations and five station-years were used.
+    They span a useful wet/dry range but may not represent the full network.
+    \item \textbf{Metric scope.} Conclusions are RMSE-centric. A feature that does
+    not lower average RMSE might still improve behavior during specific events
+    (e.g.\ rapid wetting), which these aggregate metrics do not isolate.
+\end{itemize}
+
+\textbf{Future Work.}
+\begin{enumerate}
+    \item Repeat the strongest comparisons over multiple seeds to establish which
+    differences are real.
+    \item Add leave-one-feature-group-out ablations from a combined model to
+    corroborate or overturn the forward-selection ordering.
+    \item Forecast shallow moisture (\texttt{SWC\_5}) directly, where rainfall
+    coupling is stronger, and test whether exogenous rainfall features help more.
+    \item Evaluate event-focused metrics (performance during rapid wetting) in
+    addition to aggregate RMSE.
+    \item Extend to more TxSON stations and compare against an LSTM baseline under
+    the identical pipeline.
+\end{enumerate}
+
+% ============================================================================
+\section{Conclusion}
+% ============================================================================
+
+On the TxSON data, with a shared 1D~CNN and a leakage-audited held-out
+station-year protocol, \textbf{no exogenous feature consistently improves 20\,cm
+soil-moisture forecast RMSE over a soil-moisture-only model}. Historical soil
+moisture is the dominant predictor at horizons from one day to one week. Among the
+external features, air temperature and simple rainfall are the least harmful,
+while cumulative rainfall is the only feature with a clear, repeatable
+benefit---and only at the driest, most rain-responsive station (FD02), mainly at
+longer horizons. Rainfall correlates with soil-moisture change at a 1--2\,hour lag
+and couples more to shallow soil at that station, but these correlations do not
+translate into lower CNN error. In short, the answer to the research question is
+that none of the tested exogenous features is established as broadly useful for
+this CNN; a feature's value, where it exists at all, appears to depend on the
+station and the forecast horizon. Given the single-seed design, this is best read
+as evidence that the autoregressive signal dominates, rather than as a definitive
+ranking of feature importance---and it points clearly to multi-seed, ablation-based
+follow-up as the way to settle the remaining uncertainty.
+
+% ============================================================================
+\section*{Acknowledgments}
+% ============================================================================
+
+This research was conducted with Kia Teymourian.
+
+\bibliographystyle{plain}
+\bibliography{references}
+
+\end{document}
