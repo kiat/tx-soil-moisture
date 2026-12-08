@@ -1,33 +1,32 @@
 Station,observed_train_hours,role
-CB01,60334,training
+CB01,60553,training
 CB04,61364,held out
-CB06,61352,held out
+CB06,61365,held out
 CB07,61364,training
-CB09,50877,held out
+CB09,50882,held out
 CB10,61363,training
 CB15,0,not used
-CB19,34614,training
-CB20,16764,training
-CB25,61361,training
+CB19,36756,training
+CB20,16767,training
+CB25,61363,training
 CB26,51477,training
-CB27,59386,training
-CB31,61361,training
-CB32,61361,training
-CB33,61336,training
-FD02,61362,training
-FD03,42830,training
-FD08,8,not used
-FD11,61358,training
-FD12,41655,training
+CB27,61364,training
+CB31,61364,training
+CB32,61366,training
+CB33,61360,training
+FD02,61363,training
+FD03,43841,training
+FD08,61200,training
+FD12,44113,training
 FD13,61364,training
-FD14,61359,training
-FD16,0,not used
+FD14,61360,training
+FD16,61229,training
 FD17,18556,training
-FD18,51602,held out
-FD22,0,not used
+FD18,51605,held out
+FD22,61036,training
 FD23,18556,training
-FD24,61271,training
+FD24,61274,training
 FD28,18229,training
-FD29,48361,held out
-FD30,61362,training
-WC05,0,not used
+FD29,49260,held out
+FD30,61364,training
+WC05,60935,training

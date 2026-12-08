@@ -1,0 +1,15 @@
+variable,depth_cm,corr_SWC_20_in_72h,corr_change_72h,observed_share,observed_dropped_because,kept_observed,filled_share,filled_dropped_because,kept_filled
+SWC_5,5,0.547,-0.076,0.892,,True,1.0,,True
+SWC_10,10,0.52,-0.105,0.899,,True,1.0,,True
+SWC_20,20,0.965,-0.133,0.898,,True,1.0,,True
+SWC_50,50,0.861,-0.095,0.742,deeper than 20 cm,False,1.0,deeper than 20 cm,False
+T_5,5,-0.228,0.015,0.899,,True,1.0,,True
+T_10,10,-0.236,0.016,0.899,"near-duplicate of T_5, T_20",False,1.0,"near-duplicate of T_5, T_20",False
+T_20,20,-0.249,0.017,0.899,,True,1.0,,True
+T_50,50,-0.28,0.022,0.748,deeper than 20 cm,False,1.0,deeper than 20 cm,False
+Tair,,-0.083,0.018,0.119,mostly not usable,False,1.0,,True
+RH,,-0.042,0.057,0.105,mostly not usable,False,1.0,,True
+Srad,,-0.007,-0.034,0.119,mostly not usable,False,1.0,,True
+Wind speed,,-0.26,0.036,0.119,mostly not usable,False,1.0,,True
+Wind direction,,0.047,-0.037,0.119,mostly not usable,False,1.0,,True
+Ppt,,0.038,0.038,0.904,,True,1.0,,True
