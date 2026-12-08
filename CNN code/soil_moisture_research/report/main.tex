@@ -302,7 +302,7 @@ gradient descent. Three training terms recur throughout:
 
 The data are split into three disjoint roles. The \textbf{training} set fits the
 weights; the \textbf{validation} set is used only to decide \emph{when to stop}
-and \emph{which settings to use}; and the \textbf{test} set is touched exactly
+training; and the \textbf{test} set is touched exactly
 once, to report the final error. Keeping these separate is what makes the
 reported error an honest estimate of performance on unseen data. If the model
 tuned itself on the test set, its error would be optimistic.
@@ -417,7 +417,7 @@ Six configurations are compared, each adding one exogenous group on top of the
 \begin{quote}
 \textbf{A} SWC\_20 only (baseline) ~\textbar~
 \textbf{B} $+$\,\texttt{Ppt\_log} (current-hour rain) ~\textbar~
-\textbf{C} $+$\,lagged rain (\texttt{Ppt\_log\_lag1/3/6}) ~\textbar~
+\textbf{C} $+$\,lagged rain (\texttt{Ppt\_log} plus \texttt{Ppt\_log\_lag1/3/6}) ~\textbar~
 \textbf{D} $+$\,cumulative rain (\texttt{Ppt\_6h/24h/72h}) ~\textbar~
 \textbf{E} $+$\,\texttt{Tair} (air temperature) ~\textbar~
 \textbf{F} combined met (\texttt{Ppt\_log}, \texttt{Tair}, \texttt{RH},
