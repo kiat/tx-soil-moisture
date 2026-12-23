@@ -26,7 +26,8 @@ Optional GPU: install the CUDA build of PyTorch from pytorch.org per your driver
 -   `utils/`: Training/evaluation/data utilities (`Trainer`, `Evaluator`, `prepare_dataloaders`, callbacks).
 -   `core/data_helpers.py`: Data I/O, feature engineering, normalization, and dataset creation.
 -   `core/evaluation_helpers.py`: CSV writers for metrics and training history.
--   `Revised_Final_Data/`: Cleaned, timestamp-aligned station CSVs.
+-   `TxSON33_modeling_complete.parquet`: Hourly data for 33 TxSON stations (symlink to `../datasets/`). Station IDs (CB01, FD02, ..., CB33) are read from the `Station` column.
+-   `Revised_Final_Data/`: Legacy 6-station CSVs (no longer used).
 -   `saved_models_pytorch/`: Directory where trained `.pth` model checkpoints are saved.
 -   `results/`: Output CSVs for metrics and loss history.
 -   `requirements.txt` and `environment.yml`: Dependency manifests.
@@ -98,9 +99,15 @@ Parameters:
 | `--predict_features`     | Targets to predict                     | `SWC_20`                                                     |
 | `--daily_average_output` | Output daily averages (flag)           | `False`                                                      |
 | `--model_names`          | Comma-separated model names (registry) | `bilstm`                                                     |
-| `--target_station`       | Target Station Number                  |`6`                                                          |
+| `--target_station`       | Target station number 1-33 (1=CB01, 6=CB06, ..., 33=CB33) |`6`                                                |
 
 ---
+
+Data split: the target station is the test set (2020-01-01 onward). All other
+stations are used for training (up to 2018-12-31) and validation (2019). Stations
+without data in a period (e.g. FD12, CB31, CB33 start after 2018) only contribute
+to the sets they have data for. A single MinMax scaler is fitted on the training
+data and applied to validation/test.
 
 ### Step 2: Run Experiments with Different Offsets
 

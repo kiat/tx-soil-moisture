@@ -33,6 +33,7 @@ def prepare_dataloaders(
             engineer_features,
             split_and_stack_data,
             normalize_features,
+            fit_scaler,
             data_to_X_y,
         )
     except ImportError:
@@ -96,10 +97,34 @@ def prepare_dataloaders(
         engineered_dfs, test_station_name=target_station
     )
 
+    # Smallest segment that yields at least one (window, label) pair
+    min_len = window_size + offset + label_width
+
+    def keep_long_enough(dfs, name):
+        kept = [d for d in dfs if len(d) >= min_len]
+        if len(kept) < len(dfs):
+            print(
+                f"Skipping {len(dfs) - len(kept)} {name} segment(s) shorter than {min_len} rows"
+            )
+        if not kept:
+            raise ValueError(f"No {name} data available for window/offset settings")
+        return kept
+
+    train_dfs = keep_long_enough(train_dfs, "training")
+    val_dfs = keep_long_enough(val_dfs, "validation")
+    if len(test_df) < min_len:
+        raise ValueError(
+            f"Target station {target_station} has only {len(test_df)} test rows "
+            f"(need at least {min_len} for window_size={window_size}, offset={offset})"
+        )
+
+    # One scaler fitted on the training data of all stations, applied to val/test
+    data_scaler = fit_scaler(train_dfs, all_features)
+
     # Prepare training set (all stations except target)
     train_data_x, train_data_y = [], []
     for df in train_dfs:
-        scaled_train, data_scaler = normalize_features(df, all_features)
+        scaled_train, _ = normalize_features(df, all_features, scaler=data_scaler)
         X_train_part, y_train_part = data_to_X_y(
             scaled_train,
             window_size,

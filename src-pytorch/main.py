@@ -5,6 +5,7 @@ import torch.nn as nn
 
 from models import get_model_class, is_registered, list_models
 from utils import Trainer, Evaluator, prepare_dataloaders, get_output_helpers
+from core.data_helpers import get_station_names
 from core.evaluation_helpers import save_experiment_results, write_model_results_to_csv
 
 def main(args):
@@ -31,12 +32,12 @@ def main(args):
         predictors_list = ["SWC_20", "T_20", "Ppt", "Tair", "Wx", "Wy"]
 
     # Prepare data
-    stations = ["Station1", "Station2", "Station3", "Station4", "Station5", "Station6"]
+    stations = get_station_names()  # 33 TxSON stations, ordered by station number
 
-    # Set target station based on argument (1-6 maps to Station1-Station6)
-    if args.target_station < 1 or args.target_station > 6:
+    # Set target station based on argument (1-33 maps to the n-th station, e.g. 1=CB01, 6=CB06)
+    if args.target_station < 1 or args.target_station > len(stations):
         raise ValueError(
-            f"target_station must be between 1 and 6, got {args.target_station}"
+            f"target_station must be between 1 and {len(stations)}, got {args.target_station}"
         )
     target_station = stations[args.target_station - 1]
     print(f"Target station: {target_station}")
@@ -260,7 +261,7 @@ if __name__ == "__main__":
         "--target_station",
         type=int,
         default=6,
-        help="Target station number (1-6, corresponding to Station1-Station6).",
+        help="Target station number (1-33, in station-ID order: 1=CB01, 2=FD02, ..., 33=CB33).",
     )
 
     args = parser.parse_args()

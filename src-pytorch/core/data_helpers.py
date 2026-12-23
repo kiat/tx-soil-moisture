@@ -8,36 +8,73 @@ import matplotlib.pyplot as plt
 from sklearn.preprocessing import MinMaxScaler
 
 
-# Read and process CSV files
+# TxSON33 parquet (symlinked next to main.py): hourly rows for 33 stations
+DATA_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "TxSON33_modeling_complete.parquet",
+)
+
+# Only these columns are read from the parquet (it has 34 columns in total)
+PARQUET_COLUMNS = [
+    "Station",
+    "Timestamp",
+    "SWC_5",
+    "SWC_10",
+    "SWC_20",
+    "SWC_50",
+    "T_5",
+    "T_10",
+    "T_20",
+    "T_50",
+    "Tair",
+    "RH",
+    "Srad",
+    "Wind speed",
+    "Wind direction",
+    "Ppt",
+]
+
+
+def _station_sort_key(name):
+    """CB01 -> 1, FD02 -> 2, ... so station numbers follow the ID suffix."""
+    digits = "".join(ch for ch in str(name) if ch.isdigit())
+    return (int(digits) if digits else 10**6, str(name))
+
+
+def get_station_names():
+    """Station IDs in the parquet ordered by station number (CB01, FD02, ...)."""
+    names = pd.read_parquet(DATA_PATH, columns=["Station"])["Station"].unique()
+    return sorted((str(n) for n in names), key=_station_sort_key)
+
+
+# Read and process the parquet file
 def read_and_process_csvs():
-    """Reads and processes CSVs, returns dict of cleaned DataFrames"""
+    """Reads the TxSON33 parquet, returns dict {station_id: cleaned DataFrame}.
+
+    (Name kept for compatibility with the rest of the code base.)
+    """
+    print(f"Reading parquet: {DATA_PATH}")
+    all_df = pd.read_parquet(DATA_PATH, columns=PARQUET_COLUMNS)
+    all_df.columns = all_df.columns.str.replace(" ", "")  # Clean column names
+    all_df["Station"] = all_df["Station"].astype(str)
+    all_df["Timestamp"] = pd.to_datetime(all_df["Timestamp"], errors="coerce")
+    all_df = all_df.rename(columns={"Timestamp": "Date"})
+
+    value_cols = [c for c in all_df.columns if c not in ("Station", "Date")]
+    all_df[value_cols] = all_df[value_cols].astype(float)
+
     dfs = {}
-    for index in range(6):
-        station_name = f"Station{index + 1}"
-        csv_path = f"Revised_Final_Data/{station_name}_Revised_Final_Data.csv"
-
-        print(f"Reading CSV: {csv_path}")
-        df = pd.read_csv(csv_path)
-        df.columns = df.columns.str.replace(" ", "")  # Clean column names
-        df["Date"] = pd.to_datetime(df["Date"], errors="coerce")  # Parse Date column
-        df.set_index("Date", inplace=True)
-
-        for col in [
-            "SWC_5",
-            "SWC_10",
-            "SWC_20",
-            "SWC_50",
-            "T_5",
-            "T_10",
-            "T_20",
-            "T_50",
-            "Ppt",
-        ]:
-            if col in df.columns:
-                df[col] = df[col].astype(float)
-
+    for station_name, df in all_df.groupby("Station", sort=False):
+        df = df.drop(columns="Station").sort_values("Date").set_index("Date")
+        # Rows are expected to be consecutive hours; windows would silently span gaps otherwise
+        n_gaps = int((df.index.to_series().diff().dropna() != pd.Timedelta("1h")).sum())
+        if n_gaps:
+            print(f"Warning: {station_name} has {n_gaps} non-hourly gaps in its timestamps")
         dfs[station_name] = df
-    return dfs
+
+    ordered = {k: dfs[k] for k in sorted(dfs, key=_station_sort_key)}
+    print(f"Loaded {len(ordered)} stations")
+    return ordered
 
 
 # Feature engineering
@@ -75,7 +112,9 @@ def engineer_features(dfs, daily_average=False, predict_features=[]):
             print(f"Skipping wind features for {station_name} (columns missing)")
 
         # Time features
-        timestamp_s = df.index.map(pd.Timestamp.timestamp)
+        timestamp_s = np.asarray(
+            (df.index - pd.Timestamp("1970-01-01")) / pd.Timedelta(seconds=1)
+        )
         day, year, month = 86400, 86400 * 365.2425, 86400 * 30.4167
         df["DaySin"] = np.sin(timestamp_s * (2 * np.pi / day))
         df["DayCos"] = np.cos(timestamp_s * (2 * np.pi / day))
@@ -99,7 +138,13 @@ def engineer_features(dfs, daily_average=False, predict_features=[]):
 
 # Normalize features
 def normalize_features(df, features, scaler=None):
-    if scaler is None:
+    """Scale features to [0, 1] (sin/cos features are left as they are).
+
+    If `scaler` is None a new MinMaxScaler is fitted on `df`; if a scaler is
+    passed it is only applied (so validation/test use the training min/max).
+    """
+    fit = scaler is None
+    if fit:
         scaler = MinMaxScaler()
     # Identify features to scale and not to scale
     no_scale_features = [feat for feat in features if "sin" in feat or "cos" in feat]
@@ -109,7 +154,10 @@ def normalize_features(df, features, scaler=None):
     df = df.reset_index(drop=True)
 
     # Scale the features
-    scaled_data = scaler.fit_transform(df[scale_features])
+    if fit:
+        scaled_data = scaler.fit_transform(df[scale_features])
+    else:
+        scaled_data = scaler.transform(df[scale_features])
     scaled_df = pd.DataFrame(scaled_data, columns=scale_features)
 
     scaled_df = pd.concat([scaled_df, df[no_scale_features]], axis=1)
@@ -117,6 +165,14 @@ def normalize_features(df, features, scaler=None):
     scaled_df = scaled_df[features]
 
     return scaled_df.to_numpy(), scaler
+
+
+def fit_scaler(dfs, features):
+    """Fit one MinMaxScaler on the training data of all stations combined."""
+    scale_features = [f for f in features if "sin" not in f and "cos" not in f]
+    scaler = MinMaxScaler()
+    scaler.fit(pd.concat([d[scale_features] for d in dfs], ignore_index=True))
+    return scaler
 
 
 ###########################################
@@ -167,34 +223,49 @@ def data_to_X_y(
 
 
 # Split data into train, validation, and test sets
-# By default, the test set is the 2020 data in Station6, and the validation set is the rest of Station6
-# The training set is all other stations
-def split_and_stack_data(dfs, test_station_name="Station6", remove_met=False):
+# Target station: test set is its data from 2020-01-01 onward.
+# All other stations: training set is data up to 2018-12-31, validation set is 2019.
+# Stations with no data in a period (e.g. stations installed after 2018) simply
+# contribute nothing to that set.
+TRAIN_END = "2018-12-31 23:59:59"
+VAL_START = "2019-01-01 00:00:00"
+VAL_END = "2019-12-31 23:59:59"
+TEST_START = "2020-01-01 00:00:00"
+
+
+def split_and_stack_data(dfs, test_station_name="CB06", remove_met=False):
+    if test_station_name not in dfs:
+        raise ValueError(
+            f"Target station {test_station_name} not found. Available: {list(dfs)}"
+        )
+
     if remove_met:
         for key in dfs.keys():
             dfs[key] = dfs[key][["SWC_5", "SWC_10", "SWC_20", "SWC_50"]]
 
-    # Get a clean copy of Station6 data
+    # Get a clean copy of the target station data
     test_station_data = dfs[test_station_name].copy()
 
     train_val_stations = [k for k in dfs.keys() if k != test_station_name]
 
-    # Split train/val for stations 1-5
+    # Split train/val for all other stations
     train_dfs, val_dfs = [], []
     for k in train_val_stations:
         df = dfs[k]
-        train_dfs.append(df.loc[:"2018-12-31 23:59:59"])
-        val_dfs.append(df.loc["2019-01-01 00:00:00":])
+        tr = df.loc[:TRAIN_END]
+        va = df.loc[VAL_START:VAL_END]
+        if len(tr):
+            train_dfs.append(tr)
+        if len(va):
+            val_dfs.append(va)
 
-    # train_df = pd.concat(train_dfs)
-    # val_df = pd.concat(val_dfs)
-    # val_df = test_station_data.loc[:'2019-12-31 23:59:59']
-    test_df = test_station_data.loc["2020-01-01 00:00:00":]
-    # print("TRAIN DF:", train_df["Date"].min(), "to", train_df["Date"].max())
-    # print("VAL DF:", val_df["Date"].min(), "to", val_df["Date"].max())
-    print("TEST DF:", test_df["Date"].min(), "to", test_df["Date"].max())
-    # Remove Station6 entirely from training
-    # dfs = {k: v for k, v in dfs.items() if k != test_station_name}
+    test_df = test_station_data.loc[TEST_START:]
+    print(
+        f"Train stations: {len(train_dfs)} | Val stations: {len(val_dfs)} | "
+        f"Test station: {test_station_name}"
+    )
+    if len(test_df):
+        print("TEST DF:", test_df["Date"].min(), "to", test_df["Date"].max())
 
     return train_dfs, val_dfs, test_df
 
