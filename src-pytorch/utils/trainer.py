@@ -28,6 +28,7 @@ class Trainer:
         offset=None,
         predictors=None,
         predict_features=None,
+        test_station=None,
     ):
         self.model = model.to(device)
         self.criterion = criterion
@@ -41,7 +42,7 @@ class Trainer:
 
         # Build organized log directory structure: logs/ws{X}_offset{Y}/{model}/{predictors}_{prediction}
         if window_size is not None and offset is not None:
-            run_config = f"ws{window_size}_offset{offset}"
+            run_config = f"test{test_station}_ws{window_size}_offset{offset}" if test_station else f"ws{window_size}_offset{offset}"
             feature_combo = (
                 f"{predictors}-{predict_features}"
                 if predictors and predict_features

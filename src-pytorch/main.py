@@ -40,7 +40,7 @@ def main(args):
             f"target_station must be between 1 and {len(stations)}, got {args.target_station}"
         )
     target_station = stations[args.target_station - 1]
-    print(f"Target station: {target_station}")
+    print(f"Test station: {target_station} (training: the other {len(stations) - 1} stations)")
 
     # Prepare prediction feature names (with _daily_avg suffix if needed)
     # When daily_average_output=True:
@@ -134,6 +134,7 @@ def main(args):
                 offset=args.offset,
                 predictors="_".join(predictors_list),
                 predict_features=predict_features_str,
+                test_station=target_station,
             )
             history = trainer.fit(train_loader, val_loader, epochs=args.epochs)
 
@@ -142,7 +143,8 @@ def main(args):
 
             # Save model
             feature_str = "_".join(predictors_list)
-            main_name = f"model_{model_name}_ws{args.window_size}_offset{args.offset}_{feature_str}"
+            # Test station and target are in the name: each one has its own training set
+            main_name = f"model_{model_name}_test{target_station}_ws{args.window_size}_offset{args.offset}_{feature_str}_target{predict_features_str}"
             model_path = os.path.join(model_dir, f"{main_name}.pth")
             torch.save(trainer.model.state_dict(), model_path)
             print(f"{model_name.upper()} model saved at {model_path}")
@@ -261,7 +263,8 @@ if __name__ == "__main__":
         "--target_station",
         type=int,
         default=6,
-        help="Target station number (1-33, in station-ID order: 1=CB01, 2=FD02, ..., 33=CB33).",
+        help="Test station number (1-33, in station-ID order: 1=CB01, 2=FD02, ..., 33=CB33). "
+        "The other 32 stations are used for training.",
     )
 
     args = parser.parse_args()

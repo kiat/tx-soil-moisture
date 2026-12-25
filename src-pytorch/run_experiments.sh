@@ -1,56 +1,44 @@
 #!/bin/bash
-# Experiments predicting SWC_20 with varying predictor sets
+# Full experiment grid:
+#   test station (1-10) x target soil moisture depth x horizon (window = offset) x predictor set
+# Each main.py run trains every model in MODELS and saves its own model files.
+#
+# Run a subset by overriding the lists, e.g.:
+#   STATIONS="6 7" HORIZONS="24" TARGETS="SWC_20" ./run_experiments.sh
 
 MODELS="LSTM,BiLSTM,RNN,CNN,AttentionLSTM,Autoregressive,attentiononly,transformer,multiheadlstm,baseline"
-PREDICT="SWC_20"
+STATIONS=${STATIONS:-$(seq 1 10)}
+TARGETS=${TARGETS:-"SWC_5 SWC_10 SWC_20 SWC_50"}
+HORIZONS=${HORIZONS:-"24 48 72 168"}
+EPOCHS=100
+PATIENCE=30
+FAILED_LOG="failed_runs.log"
 
-# 24 Hours Offset (Window=48)
-python3 main.py --window_size 48 --offset 24 --epochs 100 --patience 20 --predictors "SWC_20" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 48 --offset 24 --epochs 100 --patience 20 --predictors "SWC_20,Tair" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 48 --offset 24 --epochs 100 --patience 20 --predictors "SWC_20,Ppt" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 48 --offset 24 --epochs 100 --patience 20 --predictors "SWC_20,Ppt,Tair" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 48 --offset 24 --epochs 100 --patience 20 --predictors "SWC_20,Ppt,Tair,Wx,Wy" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 48 --offset 24 --epochs 100 --patience 20 --predictors "SWC_20,Ppt,Tair,Wx,Wy,YearSin,YearCos" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 48 --offset 24 --epochs 100 --patience 20 --predictors "SWC_5,SWC_10,SWC_20,Ppt,Tair" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 48 --offset 24 --epochs 100 --patience 20 --predictors "SWC_5,SWC_10,SWC_20,Ppt,Tair,Wx,Wy,Srad,YearSin,YearCos" --predict_features "$PREDICT" --model_names "$MODELS"
+# Predictor sets for one target depth (e.g. SWC_20). The target's own depth is always included.
+predictor_sets() {
+    local t=$1
+    echo "$t"
+    echo "$t,Tair"
+    echo "$t,Ppt"
+    echo "$t,Ppt,Tair"
+    echo "$t,Ppt,Tair,Wx,Wy"
+    echo "$t,Ppt,Tair,Wx,Wy,YearSin,YearCos"
+    echo "SWC_5,SWC_10,SWC_20,Ppt,Tair"
+    echo "SWC_5,SWC_10,SWC_20,Ppt,Tair,Wx,Wy,Srad,YearSin,YearCos"
+}
 
-# 48 Hours Offset (Window=48)
-python3 main.py --window_size 48 --offset 48 --epochs 100 --patience 30 --predictors "SWC_20" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 48 --offset 48 --epochs 100 --patience 30 --predictors "SWC_20,Tair" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 48 --offset 48 --epochs 100 --patience 30 --predictors "SWC_20,Ppt" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 48 --offset 48 --epochs 100 --patience 30 --predictors "SWC_20,Ppt,Tair" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 48 --offset 48 --epochs 100 --patience 30 --predictors "SWC_20,Ppt,Tair,Wx,Wy" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 48 --offset 48 --epochs 100 --patience 30 --predictors "SWC_20,Ppt,Tair,Wx,Wy,YearSin,YearCos" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 48 --offset 48 --epochs 100 --patience 30 --predictors "SWC_5,SWC_10,SWC_20,Ppt,Tair" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 48 --offset 48 --epochs 100 --patience 30 --predictors "SWC_5,SWC_10,SWC_20,Ppt,Tair,Wx,Wy,Srad,YearSin,YearCos" --predict_features "$PREDICT" --model_names "$MODELS"
-
-# 72 Hours Offset (Window=48)
-python3 main.py --window_size 48 --offset 72 --epochs 100 --patience 30 --predictors "SWC_20" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 48 --offset 72 --epochs 100 --patience 30 --predictors "SWC_20,Ppt,Tair" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 48 --offset 72 --epochs 100 --patience 30 --predictors "SWC_20,Ppt,Tair,Wx,Wy,YearSin,YearCos" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 48 --offset 72 --epochs 100 --patience 30 --predictors "SWC_5,SWC_10,SWC_20,Ppt,Tair,Wx,Wy,Srad,YearSin,YearCos" --predict_features "$PREDICT" --model_names "$MODELS"
-
-# 168 Hours Offset (Window=48)
-python3 main.py --window_size 48 --offset 168 --epochs 100 --patience 20 --predictors "SWC_20" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 48 --offset 168 --epochs 100 --patience 20 --predictors "SWC_20,Ppt,Tair" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 48 --offset 168 --epochs 100 --patience 20 --predictors "SWC_20,Ppt,Tair,Wx,Wy,YearSin,YearCos" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 48 --offset 168 --epochs 100 --patience 20 --predictors "SWC_5,SWC_10,SWC_20,Ppt,Tair,Wx,Wy,Srad,YearSin,YearCos" --predict_features "$PREDICT" --model_names "$MODELS"
-
-# 72 Hours Offset (Window=72)
-python3 main.py --window_size 72 --offset 72 --epochs 100 --patience 30 --predictors "SWC_20" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 72 --offset 72 --epochs 100 --patience 30 --predictors "SWC_20,Ppt,Tair" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 72 --offset 72 --epochs 100 --patience 30 --predictors "SWC_20,Ppt,Tair,Wx,Wy,YearSin,YearCos" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 72 --offset 72 --epochs 100 --patience 30 --predictors "SWC_5,SWC_10,SWC_20,Ppt,Tair,Wx,Wy,Srad,YearSin,YearCos" --predict_features "$PREDICT" --model_names "$MODELS"
-
-# 168 Hours Offset (Window=72)
-python3 main.py --window_size 72 --offset 168 --epochs 100 --patience 30 --predictors "SWC_20" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 72 --offset 168 --epochs 100 --patience 30 --predictors "SWC_20,Ppt,Tair" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 72 --offset 168 --epochs 100 --patience 30 --predictors "SWC_20,Ppt,Tair,Wx,Wy,YearSin,YearCos" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 72 --offset 168 --epochs 100 --patience 30 --predictors "SWC_5,SWC_10,SWC_20,Ppt,Tair,Wx,Wy,Srad,YearSin,YearCos" --predict_features "$PREDICT" --model_names "$MODELS"
-
-# 168 Hours Offset (Window=168)
-python3 main.py --window_size 168 --offset 168 --epochs 100 --patience 30 --predictors "SWC_20" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 168 --offset 168 --epochs 100 --patience 30 --predictors "SWC_20,Ppt,Tair" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 168 --offset 168 --epochs 100 --patience 30 --predictors "SWC_20,Ppt,Tair,Wx,Wy,YearSin,YearCos" --predict_features "$PREDICT" --model_names "$MODELS"
-python3 main.py --window_size 168 --offset 168 --epochs 100 --patience 30 --predictors "SWC_5,SWC_10,SWC_20,Ppt,Tair,Wx,Wy,Srad,YearSin,YearCos" --predict_features "$PREDICT" --model_names "$MODELS"
-
+for H in $HORIZONS; do
+    for TEST in $STATIONS; do
+        for T in $TARGETS; do
+            while IFS= read -r P; do
+                echo "=== test station $TEST | target $T | window=offset=${H}h | predictors $P ==="
+                python3 main.py --target_station "$TEST" \
+                    --window_size "$H" --offset "$H" \
+                    --epochs "$EPOCHS" --patience "$PATIENCE" \
+                    --predictors "$P" --predict_features "$T" \
+                    --model_names "$MODELS" \
+                    || echo "FAILED: station=$TEST target=$T horizon=$H predictors=$P" >> "$FAILED_LOG"
+            done < <(predictor_sets "$T")
+        done
+    done
+done
