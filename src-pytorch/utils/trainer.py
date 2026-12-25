@@ -29,8 +29,10 @@ class Trainer:
         predictors=None,
         predict_features=None,
         test_station=None,
+        plot_every=10,
     ):
         self.model = model.to(device)
+        self.plot_every = max(1, int(plot_every))
         self.criterion = criterion
         self.device = device
         self.optimizer = optim.Adam(model.parameters(), lr=lr)
@@ -71,19 +73,38 @@ class Trainer:
         fig.tight_layout()
         return fig
 
+    def _log_forecast_figure(self, val_loader, variable_name, step):
+        """Plot the first validation batch (actual vs predicted) to TensorBoard."""
+        self.model.eval()
+        with torch.no_grad():
+            X_sample, y_sample = next(iter(val_loader))
+            X_sample, y_sample = X_sample.to(self.device), y_sample.to(self.device)
+            y_pred = self.model(X_sample).detach().cpu().numpy().flatten()
+            y_true = y_sample.detach().cpu().numpy().flatten()
+        fig = self._plot_forecast(
+            y_true,
+            y_pred,
+            variable_name=variable_name,
+            title=f"{self.model_name.upper()} — Epoch {step}",
+        )
+        self.writer.add_figure("Predicted_vs_Actual", fig, step)  # works headlessly
+        plt.close(fig)
+
     def train_epoch(self, train_loader):
         """Train for one epoch, return average loss."""
         self.model.train()
-        epoch_loss = 0
+        # Accumulate on the device: calling loss.item() every step forces a
+        # GPU->CPU synchronisation per batch, which stalls the GPU pipeline.
+        epoch_loss = torch.zeros((), device=self.device)
         for X_batch, y_batch in train_loader:
-            X_batch, y_batch = X_batch.to(self.device), y_batch.to(self.device)
-            self.optimizer.zero_grad()
+            X_batch, y_batch = X_batch.to(self.device, non_blocking=True), y_batch.to(self.device, non_blocking=True)
+            self.optimizer.zero_grad(set_to_none=True)
             y_pred = self.model(X_batch)
             loss = self.criterion(y_pred, y_batch)
             loss.backward()
             self.optimizer.step()
-            epoch_loss += loss.item() * X_batch.size(0)
-        return epoch_loss / len(train_loader.dataset)
+            epoch_loss += loss.detach() * X_batch.size(0)
+        return epoch_loss.item() / len(train_loader.dataset)
 
     def fit(self, train_loader, val_loader, epochs, variable_name="Soil Moisture"):
         """Train model with validation and early stopping."""
@@ -105,25 +126,14 @@ class Trainer:
             for k, v in val_metrics.items():
                 self.writer.add_scalar(f"Metrics/{k}", v, epoch)
 
-            # Log a forecast visualization every few epochs
-            # if (epoch + 1) % 5 == 0 or epoch == epochs - 1:
-            self.model.eval()
-            with torch.no_grad():
-                X_sample, y_sample = next(iter(val_loader))
-                X_sample, y_sample = X_sample.to(self.device), y_sample.to(self.device)
-                y_pred = self.model(X_sample).detach().cpu().numpy().flatten()
-                y_true = y_sample.detach().cpu().numpy().flatten()
+            stop = self.early_stopper(val_loss, self.model)
 
-                fig = self._plot_forecast(
-                    y_true,
-                    y_pred,
-                    variable_name=variable_name,
-                    title=f"{self.model_name.upper()} — Epoch {epoch+1}",
-                )
-                # Add to TensorBoard (works headlessly)
-                self.writer.add_figure("Predicted_vs_Actual", fig, epoch + 1)
-                plt.close(fig)
-            if self.early_stopper(val_loss, self.model):
+            # Log a forecast visualisation every `plot_every` epochs and at the
+            # end of training. Rendering a matplotlib figure is pure CPU work
+            # (~0.5 s) that left the GPU idle when it ran every epoch.
+            if (epoch + 1) % self.plot_every == 0 or epoch == epochs - 1 or stop:
+                self._log_forecast_figure(val_loader, variable_name, epoch + 1)
+            if stop:
                 break
 
         self.writer.flush()

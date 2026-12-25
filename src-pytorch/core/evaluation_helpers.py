@@ -80,7 +80,7 @@ def write_loss_history_to_csv(station, model_name, window_size, offset, history,
     print(f"Saved loss history to {loss_file}")
     return run_id
     
-def write_model_results_to_csv(station, model_name, window_size, offset, performance, feature_str, label_str=None, run_id=None, epochs=None, patience=None):
+def write_model_results_to_csv(station, model_name, window_size, offset, performance, feature_str, label_str=None, run_id=None, epochs=None, patience=None, batch_size=None):
     """Save metrics inside a unique run folder and append summary to master experiment log."""
 
     if run_id is None:
@@ -128,6 +128,7 @@ def write_model_results_to_csv(station, model_name, window_size, offset, perform
         "offset": offset,
         "epochs": epochs,
         "patience": patience,
+        "batch_size": batch_size,
         "features": feature_str,
         "labels": label_str,
         "run_dir": run_dir
@@ -182,7 +183,8 @@ def save_experiment_results(
     feature_str,
     label_str,
     epochs=None,
-    patience=None
+    patience=None,
+    batch_size=None,
 ):
     """
     Save all experiment artifacts using one shared run_id:
@@ -215,7 +217,8 @@ def save_experiment_results(
         label_str=label_str,
         run_id=run_id,
         epochs=epochs,
-        patience=patience
+        patience=patience,
+        batch_size=batch_size,
     )
 
     return run_id

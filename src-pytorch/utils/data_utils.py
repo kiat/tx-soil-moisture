@@ -4,7 +4,39 @@ import os
 import numpy as np
 import pandas as pd
 import torch
-from torch.utils.data import DataLoader, TensorDataset
+from torch.utils.data import (
+    BatchSampler,
+    DataLoader,
+    RandomSampler,
+    SequentialSampler,
+    TensorDataset,
+)
+
+
+def make_loader(X, y, batch_size, shuffle, device=None):
+    """Build a DataLoader that yields whole batches with a single indexing op.
+
+    The default DataLoader fetches samples one by one and stacks them, which
+    costs thousands of tiny kernel launches per epoch. Here a BatchSampler
+    hands a list of indices to TensorDataset.__getitem__, so each batch is a
+    single advanced-indexing call. When `device` is a CUDA device the tensors
+    are moved there once, so `X_batch.to(device)` in the training loop becomes
+    a no-op and no host-to-device copy happens per step. If the data does not
+    fit in GPU memory the tensors stay on the CPU in pinned memory.
+    """
+    if device is not None and device.type == "cuda":
+        try:
+            X, y = X.to(device), y.to(device)
+        except torch.cuda.OutOfMemoryError:
+            torch.cuda.empty_cache()
+            print("Dataset does not fit in GPU memory; keeping it on the CPU.")
+            X, y = X.pin_memory(), y.pin_memory()
+    dataset = TensorDataset(X, y)
+    base = RandomSampler(dataset) if shuffle else SequentialSampler(dataset)
+    sampler = BatchSampler(base, batch_size=batch_size, drop_last=False)
+    # batch_size=None disables automatic batching: the sampler's index lists
+    # are passed straight to the dataset, which returns the full batch.
+    return DataLoader(dataset, sampler=sampler, batch_size=None)
 
 
 def prepare_dataloaders(
@@ -19,9 +51,13 @@ def prepare_dataloaders(
     label_width=1,
     training_stride=1,
     validation_stride=1,
+    device=None,
 ):
     """
     Load, engineer, split, normalize data and create PyTorch DataLoaders.
+
+    `device`: if a CUDA device is given, the windowed tensors are kept on the
+    GPU (see make_loader), which removes the per-batch host-to-device copy.
 
     Returns: (train_loader, val_loader, test_loader, all_features, input_dim, data_shape)
         where data_shape is a dict with keys: 'batch_size', 'time_steps', 'num_features'
@@ -176,12 +212,10 @@ def prepare_dataloaders(
     X_test_t = torch.tensor(X_test, dtype=torch.float32)
     y_test_t = torch.tensor(y_test, dtype=torch.float32)
 
-    # Create DataLoaders
-    train_loader = DataLoader(
-        TensorDataset(X_train_t, y_train_t), batch_size=batch_size, shuffle=True
-    )
-    val_loader = DataLoader(TensorDataset(X_val_t, y_val_t), batch_size=batch_size)
-    test_loader = DataLoader(TensorDataset(X_test_t, y_test_t), batch_size=batch_size)
+    # Create DataLoaders (GPU-resident when a CUDA device is given)
+    train_loader = make_loader(X_train_t, y_train_t, batch_size, shuffle=True, device=device)
+    val_loader = make_loader(X_val_t, y_val_t, batch_size, shuffle=False, device=device)
+    test_loader = make_loader(X_test_t, y_test_t, batch_size, shuffle=False, device=device)
 
     # input_dim should be the actual number of features in the input data, not all_features length
     input_dim = X_train_t.shape[2]

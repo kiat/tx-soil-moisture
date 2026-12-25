@@ -7,7 +7,7 @@
 #   STATIONS="6 7" HORIZONS="24" TARGETS="SWC_20" ./run_experiments.sh
 
 MODELS="LSTM,BiLSTM,RNN,CNN,AttentionLSTM,Autoregressive,attentiononly,transformer,multiheadlstm,baseline"
-STATIONS=${STATIONS:-$(seq 1 10)}
+STATIONS=${STATIONS:-$(seq 1 5)}
 TARGETS=${TARGETS:-"SWC_5 SWC_10 SWC_20 SWC_50"}
 HORIZONS=${HORIZONS:-"24 48 72 168"}
 EPOCHS=100

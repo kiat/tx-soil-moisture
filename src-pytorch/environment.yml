@@ -12,7 +12,9 @@ dependencies:
   - torchvision
   - torchaudio
   - tensorboard>=2.11.0
-  - cpuonly  # Remove this line if you need GPU support, replace with cudatoolkit
+  # GPU build. For a CPU-only machine replace the next line with "- cpuonly".
+  # Pick the CUDA version your driver supports (nvidia-smi shows the maximum).
+  - pytorch-cuda=12.4
   
   # Data processing
   - pandas>=1.5.0

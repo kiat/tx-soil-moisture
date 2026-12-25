@@ -74,7 +74,7 @@ python3 main.py \
     --offset 48 \
     --epochs 30 \
     --patience 10 \
-    --batch_size 32 \
+    --batch_size 256 \
     --predictors "SWC_20,T_20,Ppt,Wx,Wy,Srad,DayCos,DaySin,MonthCos,MonthSin" \
     --predict_features "SWC_20" \
     --model_names "bilstm"
@@ -93,7 +93,7 @@ Parameters:
 | `--offset`               | Forecast horizon (time steps ahead)    | `48`                                                         |
 | `--epochs`               | Max training epochs                    | `30`                                                         |
 | `--patience`             | Early stopping patience                | `10`                                                         |
-| `--batch_size`           | Batch size                             | `32`                                                         |
+| `--batch_size`           | Batch size (runs before 2026-12-25 used 32) | `256`                                                   |
 | `--predictors`           | Comma-separated input features         | `SWC_20,T_20,Ppt,Wx,Wy,Srad,DayCos,DaySin,MonthCos,MonthSin` |
 | `--features`             | Deprecated; same as predictors         | `SWC_20,T_20,Ppt,Tair,Wx,Wy`                                 |
 | `--predict_features`     | Targets to predict                     | `SWC_20`                                                     |
@@ -102,6 +102,17 @@ Parameters:
 | `--target_station`       | Target station number 1-33 (1=CB01, 6=CB06, ..., 33=CB33) |`6`                                                |
 
 ---
+
+GPU usage: `main.py` selects CUDA automatically when `torch.cuda.is_available()`.
+The windowed training/validation/test tensors are moved to the GPU once
+(`utils/data_utils.py: make_loader`), so no host-to-device copy happens per batch;
+if they do not fit they fall back to pinned CPU memory. These networks are small,
+so with `--batch_size 32` the GPU is launch-bound (~25 % utilisation on an
+RTX 3050, ~10 s/epoch); the default is therefore 256 (~3 s/epoch). The batch
+size changes the optimisation and therefore the results, so keep it fixed within
+one experiment grid; each run records it in its `config.json`. All runs logged
+before 2026-12-25 used 32. A forecast figure is written to TensorBoard every
+10 epochs (`Trainer(plot_every=...)`).
 
 Data split: the target station is the test set (2020-01-01 onward). All other
 stations are used for training (up to 2018-12-31) and validation (2019). Stations

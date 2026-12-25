@@ -71,6 +71,7 @@ def main(args):
             label_width=args.label_width,
             training_stride=args.training_stride,
             validation_stride=args.validation_stride,
+            device=device,
         )
     )
 
@@ -170,6 +171,7 @@ def main(args):
                 label_str=predict_features_str,
                 epochs=args.epochs,
                 patience=args.patience,
+                batch_size=args.batch_size,
             )
         else:
             save_experiment_results(
@@ -183,6 +185,7 @@ def main(args):
                 label_str=predict_features_str,
                 epochs=args.epochs,
                 patience=args.patience,
+                batch_size=args.batch_size,
             )
         print("-------------------------------------\n")
 
@@ -232,8 +235,9 @@ if __name__ == "__main__":
     parser.add_argument(
         "--batch_size",
         type=int,
-        default=32,
-        help="Batch size for training and evaluation.",
+        default=256,
+        help="Batch size for training and evaluation. Runs before 2026-12-25 used 32; "
+        "larger batches are ~4x faster per epoch on a GPU.",
     )
     parser.add_argument(
         "--predictors",
