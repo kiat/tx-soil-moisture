@@ -30,7 +30,7 @@ predictor_sets() {
 for H in $HORIZONS; do
     for TEST in $STATIONS; do
         for T in $TARGETS; do
-            while IFS= read -r P; do
+            for P in $(predictor_sets "$T"); do
                 echo "=== test station $TEST | target $T | window=offset=${H}h | predictors $P ==="
                 python3 main.py --target_station "$TEST" \
                     --window_size "$H" --offset "$H" \
@@ -38,7 +38,7 @@ for H in $HORIZONS; do
                     --predictors "$P" --predict_features "$T" \
                     --model_names "$MODELS" \
                     || echo "FAILED: station=$TEST target=$T horizon=$H predictors=$P" >> "$FAILED_LOG"
-            done < <(predictor_sets "$T")
+            done
         done
     done
 done
